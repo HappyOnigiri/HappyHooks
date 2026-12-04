@@ -20,7 +20,6 @@
    定期実行と `automatic` を有効にした手動実行では、対象 PR がない場合や既存のリリース PR がある場合はスキップし、作成した PR は CI 成功後に同じコミットを指定して自動マージする。
 2. その PR を main へ merge すると、`publish-release.yml` が merge コミットを checkout して `make release` でビルドし、同じコミットにタグを打って 4 つの成果物を添付した Release を公開する。
    ビルドに使うタグはリリースブランチ名から取り出すので、成果物のバージョンは PR のブランチ名で決まる。
-3. main 宛の PR には、`release-reminder.yml` が前回のリリース以降に merge された PR の数を知らせる。
 
 - `bump: auto` は前回のリリース以降に merge された PR のタイトルから上げ幅を決め、breaking change を見つけたらエラーで止まる。
   major は `bump: major` か `version` の明示でしか上がらない。
@@ -41,7 +40,6 @@ gh workflow run release.yml -f version=0.1.0
 ### リポジトリに要る設定
 
 - repository secret `GH_TOKEN`: `contents:write` と `pull-requests:write` を持つ PAT。`release.yml` と `publish-release.yml` が使う。
-  `release-reminder.yml` は `GITHUB_TOKEN` で足りる。
 - `HappyOnigiri/ReleaseActions` を hhx のワークフローから参照できること（公開リポジトリなら追加の設定は要らない）。
 
 ## 配布用ビルド
