@@ -13,18 +13,28 @@ import (
 // replTool は、コードモード（CLAUDE_CODE_EXPERIMENTAL_CODE_MODE）で AskUserQuestion を中から呼ぶツールである。
 const replTool = "REPL"
 
+// apiRequestType と mainQuerySource は、メインの会話の API リクエストの記録を見分ける値である。
+// メイン以外（subagent・要約など）のリクエストは、最後の応答が古いかどうかと関係が無い。
+const (
+	apiRequestType  = "api-request"
+	mainQuerySource = "repl_main_thread"
+)
+
 // maxTail は transcript の末尾から読む量の上限である。判定するのは直近の応答だけなので、数 MB の transcript を毎回すべて読まない。
 // テストで小さくする。
 var maxTail int64 = 8 << 20
 
-// entry は transcript の assistant エントリのうち、判定に使う項目である。
+// entry は transcript の assistant エントリか、メインの会話の API リクエストの記録のうち、判定に使う項目である。
 // 1 つの応答はブロックごとに別のエントリへ分かれ、同じ message.id で記録される。
 type entry struct {
-	messageID string
-	virtual   bool
-	hasText   bool
-	hasREPL   bool
-	toolUses  []string
+	// apiRequest はメインの会話の API リクエストの記録であることを示す。応答ではないので、他の項目は零値である。
+	apiRequest bool
+	messageID  string
+	virtual    bool
+	hasText    bool
+	// asksInREPL は REPL の tool_use の入力に AskUserQuestion の語があることを示す。
+	asksInREPL bool
+	toolUses   []string
 }
 
 // rawEntry は transcript の 1 行である。
@@ -32,6 +42,7 @@ type rawEntry struct {
 	Type        string `json:"type"`
 	IsSidechain bool   `json:"isSidechain"`
 	IsVirtual   bool   `json:"isVirtual"`
+	QuerySource string `json:"querySource"`
 	Message     struct {
 		ID      string          `json:"id"`
 		Content json.RawMessage `json:"content"`
@@ -39,46 +50,41 @@ type rawEntry struct {
 }
 
 type rawBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	Type  string          `json:"type"`
+	Text  string          `json:"text"`
+	ID    string          `json:"id"`
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
 }
 
 // replPrefix は、コードモードで REPL の中から呼んだ AskUserQuestion の tool_use_id の接頭辞である。通常の呼び出しは toolu_ で始まる。
 const replPrefix = "repl_"
 
 // findResponse は toolUseID の呼び出しを含む応答を transcript から探し、空白以外の text ブロックがあるかを返す。
-// 応答が特定できなければ found が偽になる（呼び出し側は通す）。
+// transcript は非同期に書かれるので、応答が現れるまで pollInterval おきに waitLimit まで読み直す。
+// それでも応答が特定できなければ found が偽になる（呼び出し側は通す）。
 //
-// 応答の決め方:
-//   - 通常の呼び出しは、toolUseID の tool_use を持つエントリと同じ message.id のエントリすべて。
-//     transcript は非同期に書かれるので、現れるまで pollInterval おきに waitLimit まで読み直す。
-//   - toolUseID が repl_ で始まる呼び出し（コードモードで REPL から呼んだもの）は、待たずに、transcript の最後にある
-//     非仮想のエントリと同じ message.id のエントリすべて。その tool_use は isVirtual のエントリとしてツールの実行後に書かれ、
-//     hook の実行中には現れない（v2.1.353 で実測。3 秒待っても現れなかった）。hook の起動時点で最後にある非仮想の応答は、
-//     AskUserQuestion を呼んだ REPL を含む応答で、説明の本文はこの応答の側に入る。
-//     その応答に REPL の tool_use が無ければ、取り違えを避けて通す。
+// 応答は、次の位置のエントリと同じ message.id のエントリすべてである:
+//   - 通常の呼び出しは、toolUseID の tool_use を持つエントリ（indexOfToolUse）。
+//   - toolUseID が repl_ で始まる呼び出し（コードモードで REPL から呼んだもの）は、質問を呼んだ REPL の応答のエントリ
+//     （indexOfAskingREPL）。その tool_use は isVirtual のエントリとしてスクリプトの終了後に書かれ、
+//     hook の実行中には現れないので、ID では探せない（v2.1.353 で実測。3 秒待っても現れなかった）。
+//     REPL を呼んだ応答の側はスクリプトの実行中に書かれ、説明の本文もこの応答に入る。
 func findResponse(path, toolUseID string) (hasText, found bool) {
 	reader := &transcriptReader{path: path}
-	if strings.HasPrefix(toolUseID, replPrefix) {
-		entries, ok := reader.read()
-		if !ok {
-			return false, false
-		}
-		last := lastReal(entries, len(entries))
-		if last < 0 || !responseHasREPL(entries, last) {
-			return false, false
-		}
-		return responseHasText(entries, last), true
-	}
 	deadline := time.Now().Add(waitLimit)
 	for {
 		entries, ok := reader.read()
 		if !ok {
 			return false, false
 		}
-		if index := indexOfToolUse(entries, toolUseID); index >= 0 {
+		var index int
+		if strings.HasPrefix(toolUseID, replPrefix) {
+			index = indexOfAskingREPL(entries)
+		} else {
+			index = indexOfToolUse(entries, toolUseID)
+		}
+		if index >= 0 {
 			hasText := responseHasText(entries, index)
 			if !hasText && reader.truncated && responseMayBeCut(entries, index) {
 				// 応答の先頭が読んだ範囲より前にあるかもしれず、本文を読み落とした可能性があるので判定しない。
@@ -104,12 +110,26 @@ func indexOfToolUse(entries []entry, toolUseID string) int {
 	return -1
 }
 
-// lastReal は entries[:end] の中で最後の非仮想のエントリの位置を返す。無ければ -1 を返す。
-func lastReal(entries []entry, end int) int {
-	for index := end - 1; index >= 0; index-- {
-		if !entries[index].virtual {
+// indexOfAskingREPL は、REPL から質問を呼んだ応答のエントリの位置を返す。まだ書かれていなければ -1 を返す。
+//
+// hook が読んだ時点で今回の応答がまだ書かれておらず、最後の応答が 1 つ前のものであることがある。
+// 次の 2 つを満たすときだけ、最後の非仮想の応答を今回の応答とみなす:
+//   - 後ろにメインの会話の API リクエストの記録が無い。あれば次の応答の生成が始まっており、最後の応答は古い。
+//   - REPL の入力に AskUserQuestion の語がある。API リクエストの記録が無くなっても、大半の取り違えを防ぐ。
+//
+// 語が入力に無い呼び方（前のスクリプトで定義した関数を経由するなど）は見つからず、上限まで待って通る。
+func indexOfAskingREPL(entries []entry) int {
+	for index := len(entries) - 1; index >= 0; index-- {
+		if entries[index].apiRequest {
+			return -1
+		}
+		if entries[index].virtual {
+			continue
+		}
+		if responseAsksInREPL(entries, index) {
 			return index
 		}
+		return -1
 	}
 	return -1
 }
@@ -129,21 +149,29 @@ func responseHasText(entries []entry, index int) bool {
 	return false
 }
 
-// responseMayBeCut は、読んだ範囲の最初のエントリが entries[index] と同じ応答で、応答の先頭を読めたと確かめられないかを返す。
+// responseMayBeCut は、読んだ範囲の最初の応答が entries[index] と同じ応答で、応答の先頭を読めたと確かめられないかを返す。
 // message.id が無ければ、そのエントリだけが応答なので読み落としは無い。
 func responseMayBeCut(entries []entry, index int) bool {
 	id := entries[index].messageID
-	return id != "" && entries[0].messageID == id
-}
-
-// responseHasREPL は entries[index] と同じ応答に REPL の tool_use があるかを返す。
-func responseHasREPL(entries []entry, index int) bool {
-	id := entries[index].messageID
 	if id == "" {
-		return entries[index].hasREPL
+		return false
 	}
 	for _, item := range entries {
-		if item.messageID == id && item.hasREPL {
+		if !item.apiRequest {
+			return item.messageID == id
+		}
+	}
+	return false
+}
+
+// responseAsksInREPL は entries[index] と同じ応答に、入力に AskUserQuestion の語がある REPL の tool_use があるかを返す。
+func responseAsksInREPL(entries []entry, index int) bool {
+	id := entries[index].messageID
+	if id == "" {
+		return entries[index].asksInREPL
+	}
+	for _, item := range entries {
+		if item.messageID == id && item.asksInREPL {
 			return true
 		}
 	}
@@ -212,13 +240,19 @@ func (r *transcriptReader) read() ([]entry, bool) {
 	return r.entries, true
 }
 
-// parseLine は transcript の 1 行を読む。sidechain・assistant 以外・壊れた行は ok が偽になる。
+// parseLine は transcript の 1 行を読む。assistant とメインの会話の API リクエスト以外・sidechain・壊れた行は ok が偽になる。
 func parseLine(line []byte) (entry, bool) {
-	if !bytes.Contains(line, []byte(`"assistant"`)) {
+	if !bytes.Contains(line, []byte(`"assistant"`)) && !bytes.Contains(line, []byte(`"`+apiRequestType+`"`)) {
 		return entry{}, false
 	}
 	var raw rawEntry
-	if json.Unmarshal(line, &raw) != nil || raw.Type != "assistant" || raw.IsSidechain {
+	if json.Unmarshal(line, &raw) != nil || raw.IsSidechain {
+		return entry{}, false
+	}
+	if raw.Type == apiRequestType && raw.QuerySource == mainQuerySource {
+		return entry{apiRequest: true}, true
+	}
+	if raw.Type != "assistant" {
 		return entry{}, false
 	}
 	parsed := entry{messageID: raw.Message.ID, virtual: raw.IsVirtual}
@@ -232,7 +266,8 @@ func parseLine(line []byte) (entry, bool) {
 			parsed.hasText = parsed.hasText || strings.IndexFunc(block.Text, isVisible) >= 0
 		case "tool_use":
 			parsed.toolUses = append(parsed.toolUses, block.ID)
-			parsed.hasREPL = parsed.hasREPL || block.Name == replTool
+			parsed.asksInREPL = parsed.asksInREPL ||
+				block.Name == replTool && bytes.Contains(block.Input, []byte(toolName))
 		}
 	}
 	return parsed, true

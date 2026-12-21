@@ -18,6 +18,8 @@ func TestMain(m *testing.M) {
 const (
 	session = "11111111-2222-3333-4444-555555555555"
 	askID   = "toolu_ask"
+	// replAskID は REPL から呼んだ AskUserQuestion の ID である。
+	replAskID = "repl_ask"
 )
 
 // isolateCache は状態の置き場をテストごとの一時ディレクトリにし、状態ファイルのパスを返す。
@@ -44,6 +46,18 @@ func thinking() map[string]any {
 
 func toolUse(id, name string) map[string]any {
 	return map[string]any{"type": "tool_use", "id": id, "name": name, "input": map[string]any{}}
+}
+
+// askingREPL は AskUserQuestion を呼ぶスクリプトを入力に持つ REPL の tool_use を作る。
+func askingREPL() map[string]any {
+	block := toolUse("toolu_repl", "REPL")
+	block["input"] = map[string]any{"code": "await tools.AskUserQuestion({questions: []})"}
+	return block
+}
+
+// apiRequest は API リクエストの記録を作る。次の応答の生成が始まるときに、応答より先に書かれる。
+func apiRequest(querySource string) map[string]any {
+	return map[string]any{"type": "api-request", "querySource": querySource, "params": map[string]any{"model": "test"}}
 }
 
 func toolResult(id string) map[string]any {
@@ -358,31 +372,43 @@ func TestWaitsForTheResponseToBeWritten(t *testing.T) {
 }
 
 // コードモードでは、AskUserQuestion の tool_use（id が repl_ で始まる）は hook の後に仮想のエントリとして書かれる。
-// hook の起動時点で最後にある非仮想の応答（REPL を呼んだもの）の本文の有無で判定する。
+// 質問を呼んだ REPL の応答の本文の有無で判定し、その応答が見つからなければ通す。
 func TestCodeModeJudgesTheLastREPLResponse(t *testing.T) {
-	const replID = "repl_ask"
 	for name, test := range map[string]struct {
 		entries []map[string]any
 		deny    bool
 	}{
 		"repl with text": {entries: []map[string]any{
 			assistant("msg_repl", text("Context."), nil),
-			assistant("msg_repl", toolUse("toolu_repl", "REPL"), nil),
+			assistant("msg_repl", askingREPL(), nil),
 		}},
 		"repl without text": {entries: []map[string]any{
 			assistant("msg_repl", thinking(), nil),
-			assistant("msg_repl", toolUse("toolu_repl", "REPL"), nil),
+			assistant("msg_repl", askingREPL(), nil),
+		}, deny: true},
+		"another tool after the repl": {entries: []map[string]any{
+			assistant("msg_repl", askingREPL(), nil),
+			assistant("msg_repl", toolUse("toolu_poll", "Poll"), nil),
+		}, deny: true},
+		"virtual entry after the repl": {entries: []map[string]any{
+			assistant("msg_repl", askingREPL(), nil),
+			assistant("msg_virtual", toolUse("repl_bash", "Bash"), virtual),
 		}, deny: true},
 		"repl without message id": {entries: []map[string]any{
-			assistant("", toolUse("toolu_repl", "REPL"), nil),
+			assistant("", askingREPL(), nil),
 		}, deny: true},
 		"text in an earlier response": {entries: []map[string]any{
 			assistant("msg_0", text("Context."), nil),
 			assistant("msg_0", toolUse("toolu_bash", "Bash"), nil),
 			toolResult("toolu_bash"),
+			apiRequest(mainQuerySource),
+			assistant("msg_repl", thinking(), nil),
+			assistant("msg_repl", askingREPL(), nil),
+		}, deny: true},
+		"repl without the question": {entries: []map[string]any{
 			assistant("msg_repl", thinking(), nil),
 			assistant("msg_repl", toolUse("toolu_repl", "REPL"), nil),
-		}, deny: true},
+		}},
 		"no repl": {entries: []map[string]any{
 			assistant("msg_bash", thinking(), nil),
 			assistant("msg_bash", toolUse("toolu_bash", "Bash"), nil),
@@ -390,11 +416,13 @@ func TestCodeModeJudgesTheLastREPLResponse(t *testing.T) {
 		"only virtual entries": {entries: []map[string]any{
 			assistant("msg_virtual", toolUse("repl_old", "AskUserQuestion"), virtual),
 		}},
-		"empty transcript": {},
+		"only an api request": {entries: []map[string]any{apiRequest(mainQuerySource)}},
+		"empty transcript":    {},
 	} {
 		t.Run(name, func(t *testing.T) {
+			shortWait(t)
 			isolateCache(t)
-			got := pre(t, prePayload(writeTranscript(t, test.entries...), map[string]any{"tool_use_id": replID}))
+			got := pre(t, prePayload(writeTranscript(t, test.entries...), map[string]any{"tool_use_id": replAskID}))
 			if test.deny {
 				wantDeny(t, got)
 				return
@@ -404,28 +432,90 @@ func TestCodeModeJudgesTheLastREPLResponse(t *testing.T) {
 	}
 }
 
-// repl_ の呼び出しは待たずに判定する。待つ上限を長くしても判定にかかる時間が変わらないこと。
-func TestCodeModeDoesNotWait(t *testing.T) {
+// hook の起動時点で最後の応答が 1 つ前のものなら、それで判定せずに今回の応答が書かれるのを待つ。
+func TestCodeModeWaitsForTheAskingResponse(t *testing.T) {
+	for name, test := range map[string]struct {
+		before []map[string]any
+		block  map[string]any
+		deny   bool
+	}{
+		"earlier repl without text": {before: []map[string]any{
+			assistant("msg_0", toolUse("toolu_old", "REPL"), nil),
+		}, block: text("Context.")},
+		"earlier repl with text": {before: []map[string]any{
+			assistant("msg_0", text("Earlier."), nil),
+			assistant("msg_0", toolUse("toolu_old", "REPL"), nil),
+		}, block: thinking(), deny: true},
+		"earlier question without text": {before: []map[string]any{
+			assistant("msg_0", askingREPL(), nil),
+			toolResult("toolu_repl"),
+			apiRequest(mainQuerySource),
+		}, block: text("Context.")},
+		"earlier question with text": {before: []map[string]any{
+			assistant("msg_0", text("Earlier."), nil),
+			assistant("msg_0", askingREPL(), nil),
+			toolResult("toolu_repl"),
+			apiRequest(mainQuerySource),
+		}, block: thinking(), deny: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateCache(t)
+			transcript := writeTranscript(t, test.before...)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				// ブロックは別の行で書かれる。本文の行だけが見えている間も待つこと。
+				time.Sleep(200 * time.Millisecond)
+				appendLine(t, transcript, assistant("msg_1", test.block, nil))
+				time.Sleep(200 * time.Millisecond)
+				appendLine(t, transcript, assistant("msg_1", askingREPL(), nil))
+			}()
+			got := pre(t, prePayload(transcript, map[string]any{"tool_use_id": replAskID}))
+			<-done
+			if test.deny {
+				wantDeny(t, got)
+				return
+			}
+			wantAllow(t, got)
+		})
+	}
+}
+
+// 質問を呼んだ応答が既にあれば待たずに判定する。sidechain の応答とメイン以外の API リクエストは、その応答を古いとみなす理由にしない。
+func TestCodeModeDoesNotWaitWhenTheResponseIsWritten(t *testing.T) {
 	saved := waitLimit
 	waitLimit = time.Minute
 	t.Cleanup(func() { waitLimit = saved })
 	isolateCache(t)
 	transcript := writeTranscript(t,
+		apiRequest(mainQuerySource),
 		assistant("msg_repl", thinking(), nil),
-		assistant("msg_repl", toolUse("toolu_repl", "REPL"), nil),
+		assistant("msg_repl", askingREPL(), nil),
 		assistant("msg_bash", toolUse("toolu_bash", "Bash"), map[string]any{"isSidechain": true}),
+		apiRequest("agent:custom"),
 	)
 	started := time.Now()
-	wantDeny(t, pre(t, prePayload(transcript, map[string]any{"tool_use_id": "repl_ask"})))
+	wantDeny(t, pre(t, prePayload(transcript, map[string]any{"tool_use_id": replAskID})))
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("waited %v", elapsed)
 	}
-	// REPL の応答でなければ、待たずに通す。
-	other := writeTranscript(t, assistant("msg_bash", toolUse("toolu_bash", "Bash"), nil))
-	started = time.Now()
-	wantAllow(t, pre(t, prePayload(other, map[string]any{"tool_use_id": "repl_ask"})))
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("waited %v", elapsed)
+}
+
+// 質問を呼んだ応答が最後まで現れなければ、上限まで待って通し、状態を残さない。
+func TestCodeModeAllowsWhenTheResponseNeverAppears(t *testing.T) {
+	shortWait(t)
+	statePath := isolateCache(t)
+	transcript := writeTranscript(t,
+		assistant("msg_0", askingREPL(), nil),
+		apiRequest(mainQuerySource),
+	)
+	started := time.Now()
+	wantAllow(t, pre(t, prePayload(transcript, map[string]any{"tool_use_id": replAskID})))
+	if elapsed := time.Since(started); elapsed < waitLimit {
+		t.Fatalf("waited only %v", elapsed)
+	}
+	if _, found := readState(t, statePath); found {
+		t.Fatal("no state must be written")
 	}
 }
 
@@ -447,18 +537,34 @@ func TestReadsOnlyTheTailOfLargeTranscripts(t *testing.T) {
 
 // 読み始めた位置で同じ応答の text の行が切れたときは、本文を読み落とした可能性があるので判定せずに通す。
 func TestAllowsWhenTheResponseStartsBeforeTheTail(t *testing.T) {
-	statePath := isolateCache(t)
 	saved := maxTail
 	t.Cleanup(func() { maxTail = saved })
-	transcript := writeTranscript(t,
-		assistant("msg_1", text(strings.Repeat("x", 4096)), nil),
-		assistant("msg_1", thinking(), nil),
-		assistant("msg_1", toolUse(askID, "AskUserQuestion"), nil),
-	)
 	maxTail = 1024
-	wantAllow(t, pre(t, prePayload(transcript, nil)))
-	if _, found := readState(t, statePath); found {
-		t.Fatal("no state must be written")
+	for name, test := range map[string]struct {
+		id   string
+		tail []map[string]any
+	}{
+		"direct call": {id: askID, tail: []map[string]any{
+			assistant("msg_1", thinking(), nil),
+			assistant("msg_1", toolUse(askID, "AskUserQuestion"), nil),
+		}},
+		"repl call": {id: replAskID, tail: []map[string]any{
+			assistant("msg_1", thinking(), nil),
+			assistant("msg_1", askingREPL(), nil),
+		}},
+		"api request first": {id: replAskID, tail: []map[string]any{
+			apiRequest(mainQuerySource),
+			assistant("msg_1", askingREPL(), nil),
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			statePath := isolateCache(t)
+			entries := append([]map[string]any{assistant("msg_1", text(strings.Repeat("x", 4096)), nil)}, test.tail...)
+			wantAllow(t, pre(t, prePayload(writeTranscript(t, entries...), map[string]any{"tool_use_id": test.id})))
+			if _, found := readState(t, statePath); found {
+				t.Fatal("no state must be written")
+			}
+		})
 	}
 }
 

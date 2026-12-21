@@ -21,8 +21,13 @@ is set). A pending state left by an interrupted turn is ignored on a later turn.
 Limits:
 
 - The check reads Claude Code's session transcript, which has an undocumented format (one entry per content block).
-  For a question asked from `REPL` (its call ID starts with `repl_`), the hook checks the last response in the
-  transcript, which is the one that called `REPL`. If either format changes, the hook stops nothing.
+  If the format changes, the hook may stop nothing.
+- For a question asked from `REPL` (its call ID starts with `repl_`), the hook checks the last response in the
+  transcript, but only if that response has `AskUserQuestion` in its `REPL` input and no later API request of the main
+  conversation follows it.
+- If the response that asks the question is not found in the transcript, the hook waits up to 3 seconds and then allows
+  the question without checking it. This includes calls without `AskUserQuestion` in the `REPL` input, such as a
+  question asked through a function defined in an earlier script.
 - Each stopped question costs one extra round trip.
 - The hook does not fix the bug itself.
 - Codex has no `AskUserQuestion`, so the hook is not registered there.
