@@ -433,14 +433,33 @@ func TestReadsOnlyTheTailOfLargeTranscripts(t *testing.T) {
 	isolateCache(t)
 	saved := maxTail
 	t.Cleanup(func() { maxTail = saved })
-	// 末尾から読み始める位置は、先頭の text の行の途中になる。その断片を捨てても判定できること。
+	// 末尾から読み始める位置は、前の応答の text の行の途中になる。その断片を捨てても判定できること。
+	transcript := writeTranscript(t,
+		assistant("msg_0", text(strings.Repeat("x", 4096)), nil),
+		assistant("msg_0", toolUse("toolu_bash", "Bash"), nil),
+		toolResult("toolu_bash"),
+		assistant("msg_1", thinking(), nil),
+		assistant("msg_1", toolUse(askID, "AskUserQuestion"), nil),
+	)
+	maxTail = 1024
+	wantDeny(t, pre(t, prePayload(transcript, nil)))
+}
+
+// 読み始めた位置で同じ応答の text の行が切れたときは、本文を読み落とした可能性があるので判定せずに通す。
+func TestAllowsWhenTheResponseStartsBeforeTheTail(t *testing.T) {
+	statePath := isolateCache(t)
+	saved := maxTail
+	t.Cleanup(func() { maxTail = saved })
 	transcript := writeTranscript(t,
 		assistant("msg_1", text(strings.Repeat("x", 4096)), nil),
 		assistant("msg_1", thinking(), nil),
 		assistant("msg_1", toolUse(askID, "AskUserQuestion"), nil),
 	)
 	maxTail = 1024
-	wantDeny(t, pre(t, prePayload(transcript, nil)))
+	wantAllow(t, pre(t, prePayload(transcript, nil)))
+	if _, found := readState(t, statePath); found {
+		t.Fatal("no state must be written")
+	}
 }
 
 func TestReadsALastLineWithoutNewline(t *testing.T) {

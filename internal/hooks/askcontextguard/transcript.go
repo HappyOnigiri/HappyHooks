@@ -79,7 +79,12 @@ func findResponse(path, toolUseID string) (hasText, found bool) {
 			return false, false
 		}
 		if index := indexOfToolUse(entries, toolUseID); index >= 0 {
-			return responseHasText(entries, index), true
+			hasText := responseHasText(entries, index)
+			if !hasText && reader.truncated && responseMayBeCut(entries, index) {
+				// 応答の先頭が読んだ範囲より前にあるかもしれず、本文を読み落とした可能性があるので判定しない。
+				return false, false
+			}
+			return hasText, true
 		}
 		if !time.Now().Before(deadline) {
 			return false, false
@@ -124,6 +129,13 @@ func responseHasText(entries []entry, index int) bool {
 	return false
 }
 
+// responseMayBeCut は、読んだ範囲の最初のエントリが entries[index] と同じ応答で、応答の先頭を読めたと確かめられないかを返す。
+// message.id が無ければ、そのエントリだけが応答なので読み落としは無い。
+func responseMayBeCut(entries []entry, index int) bool {
+	id := entries[index].messageID
+	return id != "" && entries[0].messageID == id
+}
+
 // responseHasREPL は entries[index] と同じ応答に REPL の tool_use があるかを返す。
 func responseHasREPL(entries []entry, index int) bool {
 	id := entries[index].messageID
@@ -145,6 +157,8 @@ type transcriptReader struct {
 	started bool
 	// partial は末尾から途中で読み始め、最初の改行までの断片をまだ捨てていないことを示す。
 	partial bool
+	// truncated は末尾から途中で読み始めたことを示す。読んだ範囲より前に同じ応答のエントリが残っているかもしれない。
+	truncated bool
 	// rest は最後に読んだ不完全な行である。次に読んだ分と繋げる。
 	rest    []byte
 	entries []entry
@@ -163,6 +177,7 @@ func (r *transcriptReader) read() ([]entry, bool) {
 		if info, err := file.Stat(); err == nil && info.Size() > maxTail {
 			r.offset = info.Size() - maxTail
 			r.partial = true
+			r.truncated = true
 		}
 	}
 	if _, err := file.Seek(r.offset, io.SeekStart); err != nil {
