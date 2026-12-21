@@ -60,6 +60,19 @@ func TestDenyPermissionOutputSchema(t *testing.T) {
 	}
 }
 
+// Stop の継続は最上位の decision と reason で返し、hookSpecificOutput を持たない。
+func TestBlockStopOutputSchema(t *testing.T) {
+	definition := &Definition{Name: "s", DefaultEnabled: true, Run: func(c *Context) error {
+		c.BlockStop("continue <&>")
+		return nil
+	}}
+	output := invoke(definition, `{"hook_event_name":"Stop"}`)
+	want := `{"decision":"block","reason":"continue <&>"}` + "\n"
+	if output != want {
+		t.Fatalf("output=%q, want %q", output, want)
+	}
+}
+
 func TestAddContextAndPrint(t *testing.T) {
 	add := &Definition{Name: "a", DefaultEnabled: true, Run: func(c *Context) error {
 		c.AddContext("PostToolUse", "note")

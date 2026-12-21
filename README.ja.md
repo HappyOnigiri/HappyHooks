@@ -26,6 +26,7 @@ Happy Hooks は、Claude Code と Codex が長時間の作業を滞りなく進�
 | [`dangerous-rm-guard`](docs/hooks/dangerous-rm-guard.ja.md) | Claude Code の確認待ちになる危険な `rm` を先に止める | 有効（Claude Code） |
 | [`permission-request-guard`](docs/hooks/permission-request-guard.ja.md) | 承認待ちになる Bash コマンドを拒否して記録する | 有効（Claude Code） |
 | [`exit-plan-subagent-guard`](docs/hooks/exit-plan-subagent-guard.ja.md) | バックグラウンドのエージェントが終わるまでプランモードを維持する | 有効（Claude Code） |
+| [`ask-context-guard`](docs/hooks/ask-context-guard.ja.md) | `AskUserQuestion` の前の説明をターンの最後の本文にして、画面に表示させる | 有効（Claude Code） |
 | [`git-hookspath-guard`](docs/hooks/git-hookspath-guard.ja.md) | Git の hook 設定の変更を止める | 有効 |
 | [`pr-context`](docs/hooks/pr-context.ja.md) | プロンプト中の PR の情報を注入する | 有効 |
 | [`push-ci-context`](docs/hooks/push-ci-context.ja.md) | push 後に CI の待ち方を案内する | 有効 |

@@ -170,6 +170,8 @@ func TestInstallWritesTheMigratedRegistrations(t *testing.T) {
 		"PreToolUse [Edit|Write|MultiEdit|NotebookEdit] git-hookspath-guard, irreversible-guard, generated-edit-guard",
 		"PreToolUse [ExitPlanMode] exit-plan-subagent-guard",
 		"PreToolUse [REPL] pr-body-capture-warning",
+		"PreToolUse [AskUserQuestion] ask-context-guard",
+		"Stop [(none)] ask-context-guard",
 		"UserPromptSubmit [(none)] pr-context timeout=15 statusMessage=Fetching PR context...",
 	}, "\n")
 	if got := hookLayout(t, filepath.Join(home, ".claude", "settings.json"), binary); got != claude {

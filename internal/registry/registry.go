@@ -5,6 +5,7 @@ package registry
 import (
 	"github.com/HappyOnigiri/hhx/internal/hookrt"
 	"github.com/HappyOnigiri/hhx/internal/hooks/agentslocalcontext"
+	"github.com/HappyOnigiri/hhx/internal/hooks/askcontextguard"
 	"github.com/HappyOnigiri/hhx/internal/hooks/blockingcommandguard"
 	"github.com/HappyOnigiri/hhx/internal/hooks/dangerousrmguard"
 	"github.com/HappyOnigiri/hhx/internal/hooks/discardguard"
@@ -29,6 +30,7 @@ import (
 // 移行元の Python 実装を登録していた順に合わせ、移植した hook はその位置へ差し込む。
 // agents-local-context は、移植元の Codex の PreToolUse で Bash のグループより前（matcher なし）に登録していた。
 // generated-edit-guard と permission-request-guard は移植元の無い新しい hook なので、既存のエントリの位置を動かさないよう末尾に置く。
+// ask-context-guard も移植元の無い新しい hook なので末尾に置く。
 var definitions = []hookrt.Definition{
 	agentslocalcontext.Definition(),
 	prmergeguard.Definition(),
@@ -48,6 +50,7 @@ var definitions = []hookrt.Definition{
 	prbodycapturewarning.Definition(),
 	prbodyeditguard.Definition(),
 	prbodyroundtrip.Definition(),
+	askcontextguard.Definition(),
 }
 
 // All は登録済みの hook をすべて返す。
