@@ -340,70 +340,75 @@ func TestWaitsForTheResponseToBeWritten(t *testing.T) {
 	}
 }
 
-// コードモードでは、AskUserQuestion の tool_use は REPL の tool_result より後に仮想のエントリとして記録され、
-// 説明の本文は REPL を呼んだ非仮想の応答の側にある。
-func TestCodeModeJudgesTheResponseThatCalledREPL(t *testing.T) {
-	codeMode := func(blocks ...map[string]any) []map[string]any {
-		var entries []map[string]any
-		for _, block := range blocks {
-			entries = append(entries, assistant("msg_repl", block, nil))
-		}
-		return append(entries,
-			assistant("msg_repl", toolUse("toolu_repl", "REPL"), nil),
-			assistant("msg_repl", toolUse("toolu_poll", "Poll"), nil),
-			toolResult("toolu_repl"),
-			assistant("msg_virtual", toolUse(askID, "AskUserQuestion"), virtual),
-		)
-	}
-	t.Run("with text", func(t *testing.T) {
-		isolateCache(t)
-		wantAllow(t, pre(t, prePayload(writeTranscript(t, codeMode(text("Context."))...), nil)))
-	})
-	t.Run("without text", func(t *testing.T) {
-		statePath := isolateCache(t)
-		wantDeny(t, pre(t, prePayload(writeTranscript(t, codeMode(thinking())...), nil)))
-		if current, _ := readState(t, statePath); current.Phase != phasePending {
-			t.Fatalf("state=%+v, want pending", current)
-		}
-	})
-	t.Run("only virtual entries", func(t *testing.T) {
-		isolateCache(t)
-		transcript := writeTranscript(t, assistant("msg_virtual", toolUse(askID, "AskUserQuestion"), virtual))
-		wantAllow(t, pre(t, prePayload(transcript, nil)))
-	})
-}
-
-// 仮想のエントリが上限時間内に書かれなくても、最後の非仮想の応答が REPL を呼んでいればその応答で判定する。
-func TestCodeModeFallsBackToTheLastREPLResponse(t *testing.T) {
-	shortWait(t)
+// コードモードでは、AskUserQuestion の tool_use（id が repl_ で始まる）は hook の後に仮想のエントリとして書かれる。
+// hook の起動時点で最後にある非仮想の応答（REPL を呼んだもの）の本文の有無で判定する。
+func TestCodeModeJudgesTheLastREPLResponse(t *testing.T) {
+	const replID = "repl_ask"
 	for name, test := range map[string]struct {
 		entries []map[string]any
 		deny    bool
 	}{
-		"repl without text": {entries: []map[string]any{
-			assistant("msg_repl", thinking(), nil),
-			assistant("msg_repl", toolUse("toolu_repl", "REPL"), nil),
-		}, deny: true},
 		"repl with text": {entries: []map[string]any{
 			assistant("msg_repl", text("Context."), nil),
 			assistant("msg_repl", toolUse("toolu_repl", "REPL"), nil),
 		}},
+		"repl without text": {entries: []map[string]any{
+			assistant("msg_repl", thinking(), nil),
+			assistant("msg_repl", toolUse("toolu_repl", "REPL"), nil),
+		}, deny: true},
 		"repl without message id": {entries: []map[string]any{
 			assistant("", toolUse("toolu_repl", "REPL"), nil),
 		}, deny: true},
+		"text in an earlier response": {entries: []map[string]any{
+			assistant("msg_0", text("Context."), nil),
+			assistant("msg_0", toolUse("toolu_bash", "Bash"), nil),
+			toolResult("toolu_bash"),
+			assistant("msg_repl", thinking(), nil),
+			assistant("msg_repl", toolUse("toolu_repl", "REPL"), nil),
+		}, deny: true},
 		"no repl": {entries: []map[string]any{
+			assistant("msg_bash", thinking(), nil),
 			assistant("msg_bash", toolUse("toolu_bash", "Bash"), nil),
 		}},
+		"only virtual entries": {entries: []map[string]any{
+			assistant("msg_virtual", toolUse("repl_old", "AskUserQuestion"), virtual),
+		}},
+		"empty transcript": {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			isolateCache(t)
-			got := pre(t, prePayload(writeTranscript(t, test.entries...), nil))
+			got := pre(t, prePayload(writeTranscript(t, test.entries...), map[string]any{"tool_use_id": replID}))
 			if test.deny {
 				wantDeny(t, got)
 				return
 			}
 			wantAllow(t, got)
 		})
+	}
+}
+
+// repl_ の呼び出しは待たずに判定する。待つ上限を長くしても判定にかかる時間が変わらないこと。
+func TestCodeModeDoesNotWait(t *testing.T) {
+	saved := waitLimit
+	waitLimit = time.Minute
+	t.Cleanup(func() { waitLimit = saved })
+	isolateCache(t)
+	transcript := writeTranscript(t,
+		assistant("msg_repl", thinking(), nil),
+		assistant("msg_repl", toolUse("toolu_repl", "REPL"), nil),
+		assistant("msg_bash", toolUse("toolu_bash", "Bash"), map[string]any{"isSidechain": true}),
+	)
+	started := time.Now()
+	wantDeny(t, pre(t, prePayload(transcript, map[string]any{"tool_use_id": "repl_ask"})))
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("waited %v", elapsed)
+	}
+	// REPL の応答でなければ、待たずに通す。
+	other := writeTranscript(t, assistant("msg_bash", toolUse("toolu_bash", "Bash"), nil))
+	started = time.Now()
+	wantAllow(t, pre(t, prePayload(other, map[string]any{"tool_use_id": "repl_ask"})))
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("waited %v", elapsed)
 	}
 }
 

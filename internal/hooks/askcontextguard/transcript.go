@@ -45,17 +45,33 @@ type rawBlock struct {
 	Name string `json:"name"`
 }
 
+// replPrefix は、コードモードで REPL の中から呼んだ AskUserQuestion の tool_use_id の接頭辞である。通常の呼び出しは toolu_ で始まる。
+const replPrefix = "repl_"
+
 // findResponse は toolUseID の呼び出しを含む応答を transcript から探し、空白以外の text ブロックがあるかを返す。
 // 応答が特定できなければ found が偽になる（呼び出し側は通す）。
 //
 // 応答の決め方:
-//   - toolUseID の tool_use を持つエントリが非仮想なら、その message.id のエントリすべて。
-//   - 仮想（isVirtual: コードモードで REPL から呼んだもの）なら、その前にある最後の非仮想のエントリの message.id のエントリすべて。
-//     説明の本文は REPL を呼んだ非仮想の応答（text・REPL・Poll の tool_use が並ぶ）の側にある。
-//   - 上限時間内に見つからず、最後の非仮想の応答に REPL の tool_use があれば、その応答。
-//     仮想のエントリが hook の後に書かれる場合に備える（hook の起動時点で書かれているかは未実測）。
+//   - 通常の呼び出しは、toolUseID の tool_use を持つエントリと同じ message.id のエントリすべて。
+//     transcript は非同期に書かれるので、現れるまで pollInterval おきに waitLimit まで読み直す。
+//   - toolUseID が repl_ で始まる呼び出し（コードモードで REPL から呼んだもの）は、待たずに、transcript の最後にある
+//     非仮想のエントリと同じ message.id のエントリすべて。その tool_use は isVirtual のエントリとしてツールの実行後に書かれ、
+//     hook の実行中には現れない（v2.1.353 で実測。3 秒待っても現れなかった）。hook の起動時点で最後にある非仮想の応答は、
+//     AskUserQuestion を呼んだ REPL を含む応答で、説明の本文はこの応答の側に入る。
+//     その応答に REPL の tool_use が無ければ、取り違えを避けて通す。
 func findResponse(path, toolUseID string) (hasText, found bool) {
 	reader := &transcriptReader{path: path}
+	if strings.HasPrefix(toolUseID, replPrefix) {
+		entries, ok := reader.read()
+		if !ok {
+			return false, false
+		}
+		last := lastReal(entries, len(entries))
+		if last < 0 || !responseHasREPL(entries, last) {
+			return false, false
+		}
+		return responseHasText(entries, last), true
+	}
 	deadline := time.Now().Add(waitLimit)
 	for {
 		entries, ok := reader.read()
@@ -63,29 +79,13 @@ func findResponse(path, toolUseID string) (hasText, found bool) {
 			return false, false
 		}
 		if index := indexOfToolUse(entries, toolUseID); index >= 0 {
-			return judge(entries, index)
+			return responseHasText(entries, index), true
 		}
 		if !time.Now().Before(deadline) {
-			last := lastReal(entries, len(entries))
-			if last < 0 || !responseHasREPL(entries, last) {
-				return false, false
-			}
-			return responseHasText(entries, last), true
+			return false, false
 		}
 		time.Sleep(pollInterval)
 	}
-}
-
-// judge は entries[index] の呼び出しを含む応答に text があるかを返す。
-func judge(entries []entry, index int) (hasText, found bool) {
-	if !entries[index].virtual {
-		return responseHasText(entries, index), true
-	}
-	last := lastReal(entries, index)
-	if last < 0 {
-		return false, false
-	}
-	return responseHasText(entries, last), true
 }
 
 func indexOfToolUse(entries []entry, toolUseID string) int {

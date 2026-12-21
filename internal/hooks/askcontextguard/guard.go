@@ -13,7 +13,7 @@
 //  2. モデルは説明だけを書いてターンを終える。Stop で pending を見て resumed に書き換え、継続（block）させる。
 //  3. 再開後の AskUserQuestion は resumed を見て、状態を消して通す。
 //
-// 判定材料は transcript の非公開の形式（ブロックごとのエントリ、isVirtual）で、読めない・見つからないときは通す（fail-open）。
+// 判定材料は transcript の非公開の形式（ブロックごとのエントリ、REPL から呼んだ呼び出しの記録のされ方）で、読めない・見つからないときは通す（fail-open）。
 // ループの防止に stop_hook_active は使わない。一度再開させるとターンの終わりまで真のままになり、
 // 同じフラグで判定する他の Stop hook とも互いに邪魔をするためである。状態の phase だけで 1 回に限る。
 package askcontextguard
@@ -33,6 +33,7 @@ const (
 	toolName = "AskUserQuestion"
 	// staleAfter を過ぎた pending は、Stop の payload に prompt_id が無いとき別のターンの残りとみなす。
 	// ユーザーが割り込んで中断すると Stop が発火せず、pending が残り得るためである。
+	// v2.1.353 の Stop の payload には prompt_id があり（実測）、これは将来の形式の変化への備えである。
 	staleAfter = 30 * time.Minute
 )
 
