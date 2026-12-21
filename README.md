@@ -26,6 +26,7 @@ Command guards inspect text statically. They catch common mistakes, but are not 
 | [`dangerous-rm-guard`](docs/hooks/dangerous-rm-guard.md) | Stops risky `rm` commands before Claude Code asks for confirmation | On (Claude Code) |
 | [`permission-request-guard`](docs/hooks/permission-request-guard.md) | Denies Bash commands that would wait for your approval, and logs them | On (Claude Code) |
 | [`exit-plan-subagent-guard`](docs/hooks/exit-plan-subagent-guard.md) | Keeps plan mode open until background agents finish | On (Claude Code) |
+| [`ask-context-guard`](docs/hooks/ask-context-guard.md) | Makes the explanation before `AskUserQuestion` the last text of the turn so it stays visible | On (Claude Code) |
 | [`git-hookspath-guard`](docs/hooks/git-hookspath-guard.md) | Blocks changes to Git hook settings | On |
 | [`pr-context`](docs/hooks/pr-context.md) | Adds context about PR links in prompts | On |
 | [`push-ci-context`](docs/hooks/push-ci-context.md) | Explains how to wait for CI after a push | On |
