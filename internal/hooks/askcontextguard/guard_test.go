@@ -269,6 +269,23 @@ func TestAllowsTheQuestionAfterResuming(t *testing.T) {
 	}
 }
 
+// 再開の後、質問の前に中断したターンに残った resumed は、別の prompt_id の質問を通さない。
+func TestResumedFromAnotherPromptDoesNotAllow(t *testing.T) {
+	statePath := isolateCache(t)
+	writeState(t, statePath, state{Phase: phaseResumed, PromptID: "prompt-old", Time: time.Now().UTC().Format(time.RFC3339)})
+	transcript := writeTranscript(t, assistant("msg_2", toolUse(askID, "AskUserQuestion"), nil))
+	wantDeny(t, pre(t, prePayload(transcript, nil)))
+	if current, found := readState(t, statePath); !found || current.Phase != phasePending || current.PromptID != "prompt-1" {
+		t.Fatalf("state=%+v found=%v, want pending for the new prompt", current, found)
+	}
+	// 同じ prompt_id の resumed は、再開した後の質問として通す。
+	writeState(t, statePath, state{Phase: phaseResumed, PromptID: "prompt-1", Time: time.Now().UTC().Format(time.RFC3339)})
+	wantAllow(t, pre(t, prePayload(transcript, nil)))
+	if _, found := readState(t, statePath); found {
+		t.Fatal("the resumed state must be removed")
+	}
+}
+
 func TestAllowsSubagents(t *testing.T) {
 	statePath := isolateCache(t)
 	transcript := writeTranscript(t, assistant("msg_1", toolUse(askID, "AskUserQuestion"), nil))

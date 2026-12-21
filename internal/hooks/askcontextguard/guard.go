@@ -134,9 +134,13 @@ func preToolUse(c *hookrt.Context, input payload) error {
 		return nil
 	}
 	if current, found := store.load(); found && current.Phase == phaseResumed {
-		// Stop で再開させた後の質問。本文が無いのは指示どおりなので止めない。
 		store.remove()
-		return nil
+		// 別のターンに残った resumed（再開の後、質問の前に中断した）は、消すだけで通さずに判定へ進む。
+		// Stop の pending と同じく prompt_id で比べる。
+		if current.PromptID == "" || input.promptID == "" || current.PromptID == input.promptID {
+			// Stop で再開させた後の質問。本文が無いのは指示どおりなので止めない。
+			return nil
+		}
 	}
 	if input.transcript == "" || input.toolUseID == "" {
 		return nil
