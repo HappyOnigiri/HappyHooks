@@ -10,16 +10,17 @@ const (
 )
 
 var messages = i18n.Register(i18n.Catalog{
-	// PreToolUse の deny。説明が画面に出ていないことを伝え、説明だけを書いてターンを終えさせ、再開後に質問させる。
+	// PreToolUse の deny。画面に出る本文が無いことを、説明を書いていない場合にも当てはまる形で伝える。
+	// 続けて、説明だけを書いてターンを終えさせ、再開後に質問させる。
 	idDeny: {
-		EN: "The explanation you wrote before this question is not visible on the user's screen " +
-			"(a bug replaces text written before a tool call with a summary).\n" +
+		EN: "This response has no text visible on the user's screen " +
+			"(if you did write an explanation, a bug replaced the text before the tool call with a summary).\n" +
 			"Proceed in this order:\n" +
 			"1. Write the explanation, conclusions, and evidence the user needs to answer the question as text, " +
 			"and end this response without calling any tool.\n" +
 			"2. Ending the response resumes you automatically. Then call AskUserQuestion without writing any text.\n\n" +
 			"Do not skip these steps by packing the explanation into the question or the option descriptions.",
-		JA: "この質問の前に書いた説明は、ユーザーの画面に表示されていません（ツール呼び出しの前の本文が要約に置き換わる不具合のため）。\n" +
+		JA: "この応答には、ユーザーの画面に表示される本文がありません（説明を書いていた場合は、ツール呼び出しの前の本文が不具合で要約に置き換わっています）。\n" +
 			"次の順で進めてください。\n" +
 			"1. 質問に答えるのに必要な説明・結論・根拠を本文に書き、ツールを呼ばずにこの応答を終える。\n" +
 			"2. 応答を終えると自動で再開されます。そのとき本文を書かずに AskUserQuestion を呼ぶ。\n\n" +
