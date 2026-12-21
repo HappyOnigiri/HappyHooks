@@ -135,6 +135,12 @@ func (c *Context) DenyPermission(message string) {
 	}})
 }
 
+// BlockStop は Stop の継続（ブロック）を出力する。reason はモデルへの指示として渡り、Claude Code はターンを終えずに続ける。
+// 終了を許すときは何も出力しない。
+func (c *Context) BlockStop(reason string) {
+	c.setJSON(map[string]any{"decision": "block", "reason": reason})
+}
+
 // AddContext は event の additionalContext としてコンテキストへ注入する文字列を出力する。
 func (c *Context) AddContext(event, text string) {
 	c.setJSON(map[string]any{"hookSpecificOutput": map[string]any{
