@@ -9,6 +9,8 @@ commits, it asks the agent to check whether the title and body still describe th
 A newer commit does not automatically mean the body is wrong. Editing only the title does not reset the check, because
 the hook compares commit dates with the body's last edit time.
 
+Direct pushes to the default branch do not trigger this hook. It determines the default branch in the same way as [`push-ci-context`](push-ci-context.md).
+
 The default guidance tells the agent to update the title and body in this turn using available tools; no particular skill is required.
 It must complete the check and any necessary update before waiting for CI, and report why if no update is needed.
 Unless a higher-priority instruction requires approval, it must not hand the update back to the user as a recommendation or follow-up task.

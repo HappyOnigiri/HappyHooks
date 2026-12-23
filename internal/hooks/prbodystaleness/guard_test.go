@@ -79,6 +79,7 @@ func newFixture(t *testing.T) *fixture {
 	if err := os.Mkdir(f.notARepo, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	hooktest.Git(t, f.github, "branch", "-M", "feature")
 	f.head = hooktest.Git(t, f.github, "rev-parse", "HEAD")
 	f.write(t, "graphql.json", graphql(pullRequest(nil)))
 	return f
@@ -195,6 +196,43 @@ func TestCommitAfterTheBodyInjectsAWarning(t *testing.T) {
 	}
 	if calls[0].Cwd != f.github {
 		t.Errorf("gh ran in %q, want %q", calls[0].Cwd, f.github)
+	}
+}
+
+func TestDefaultBranchPushDoesNotInject(t *testing.T) {
+	f := newFixture(t)
+	hooktest.Git(t, f.github, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+	pushed := map[string]any{"stderr": "To github.com:o/r.git\n   abc..def  HEAD -> develop\n"}
+	for _, testCase := range []call{
+		{command: "git push origin HEAD:develop"},
+		{command: "git push origin main"},
+		{command: "git push", response: pushed},
+		{command: "git commit -m 'fix push handling' && git push -q origin develop 2>&1"},
+		{command: "git -c a.b=c -C " + f.github + " push origin develop"},
+		{command: "cd " + f.github + " && git push origin develop"},
+		{command: "git push origin develop; git push origin --delete feature"},
+	} {
+		if context, ok := f.run(t, testCase); ok {
+			t.Errorf("%q injected %q", testCase.command, context)
+		}
+	}
+	// cd してから main へ直接 push すると、HEAD に open の PR が無いので「PR を確認できていない」と案内していた。
+	f.write(t, "graphql.json", graphql())
+	if context, ok := f.run(t, call{
+		command:  "cd '" + f.github + "' && git fetch origin 2>&1 | tail -3; git rebase origin/main 2>&1 | tail -2 && git push origin HEAD:main 2>&1 | tail -5",
+		response: map[string]any{"stdout": "   abc..def  main       -> origin/main\nTo github.com:o/r.git\n   def..123  HEAD -> main"},
+	}); ok {
+		t.Errorf("a direct push after cd injected %q", context)
+	}
+	// PR を問い合わせる前に抜ける（push のたびに待たせない）。
+	if calls := f.gh.Calls(t); len(calls) != 0 {
+		t.Fatalf("gh calls: %+v", calls)
+	}
+	f.write(t, "graphql.json", graphql(pullRequest(nil)))
+	for _, command := range []string{"git push origin feature", "git push origin develop && git push origin feature"} {
+		if _, ok := f.run(t, call{command: command}); !ok {
+			t.Errorf("%q must inject", command)
+		}
 	}
 }
 

@@ -8,6 +8,7 @@
 // PostToolUse に置く理由と、発火しない条件（dry-run・ブランチの削除・Everything up-to-date・失敗した push・GitHub 以外）は
 // push-ci-context と同じ。加えてこの hook に固有の条件:
 //   - `gh pr create` では発火しない（作りたての本文は差分と同時に書かれている）
+//   - 既定ブランチだけへの直接の push では発火しない（対象の PR が無い。判定は internal/pushtarget）
 //   - push した HEAD に紐づく open の PR が無ければ発火しない（待たずに終える）
 //   - gh が失敗・遅延した場合や応答が不正な場合は無出力で終える（push を邪魔しない）
 //
@@ -41,6 +42,7 @@ import (
 	"github.com/HappyOnigiri/hhx/internal/hookexec"
 	"github.com/HappyOnigiri/hhx/internal/hookrt"
 	"github.com/HappyOnigiri/hhx/internal/i18n"
+	"github.com/HappyOnigiri/hhx/internal/pushtarget"
 	py "github.com/HappyOnigiri/hhx/internal/pycompat"
 	"github.com/HappyOnigiri/hhx/internal/toolresponse"
 )
@@ -129,6 +131,9 @@ func run(c *hookrt.Context) error {
 		return err
 	}
 	if command == "" || !triggersPush(command) || !toolresponse.Succeeded(response) {
+		return nil
+	}
+	if pushtarget.OnlyDefaultBranch(cwd, pushTargets(command, cwd), response) {
 		return nil
 	}
 	pullRequest, lagging, missing, err := fetch(cwd)
@@ -296,6 +301,53 @@ func analyzePush(command string) (pushes, moved bool) {
 		}
 	}
 	return false, false
+}
+
+// pushTargets は、送信先を調べるために push ごとの実行ディレクトリと引数を取り出す。
+// analyzePush と同じく記号を消して空白で分けるが、コミットメッセージの中の push を拾わないよう、git のサブコマンドだけを見る。
+func pushTargets(command, cwd string) []pushtarget.Push {
+	var pushes []pushtarget.Push
+	dir := cwd
+	for _, segment := range separatorRE.Split(command, -1) {
+		cleaned := redirectRE.ReplaceAllString(punctuationRE.ReplaceAllString(segment, " "), " ")
+		tokens := py.Fields(cleaned)
+		if len(tokens) > 1 && (tokens[0] == "cd" || tokens[0] == "pushd") {
+			dir = pushtarget.Move(dir, tokens[len(tokens)-1])
+			continue
+		}
+		if push, ok := pushTarget(tokens, dir); ok {
+			pushes = append(pushes, push)
+		}
+	}
+	return pushes
+}
+
+func pushTarget(tokens []string, dir string) (pushtarget.Push, bool) {
+	index := 0
+	for index < len(tokens) && tokens[index] != "git" && !strings.HasSuffix(tokens[index], "/git") {
+		index++
+	}
+	for index++; index < len(tokens); index++ {
+		switch token := tokens[index]; {
+		case token == "-C" && index+1 < len(tokens):
+			index++
+			dir = pushtarget.Move(dir, tokens[index])
+		case token == "-c", token == "--git-dir", token == "--work-tree", token == "--namespace", token == "--config-env":
+			index++
+		case strings.HasPrefix(token, "-"):
+		case token != "push":
+			return pushtarget.Push{}, false
+		default:
+			args := tokens[index+1:]
+			for _, arg := range args {
+				if cancellingFlags[py.Lower(arg)] || strings.HasPrefix(arg, ":") {
+					return pushtarget.Push{}, false
+				}
+			}
+			return pushtarget.Push{Dir: dir, Args: args}, true
+		}
+	}
+	return pushtarget.Push{}, false
 }
 
 // run1 は git か gh を実行し、stdout の両端の空白を除いて返す。失敗・時間切れ・0 以外の終了なら ok は偽になる。
