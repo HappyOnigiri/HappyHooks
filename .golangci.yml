@@ -48,7 +48,7 @@ linters:
             - "**/internal/hooks/**"
           deny:
             - pkg: github.com/HappyOnigiri/hhx/internal/hooks/
-              desc: hooks must not import other hooks; share only via hookrt, pycompat, hookexec, hookcache, toolresponse
+              desc: hooks must not import other hooks; share only via hookrt, pycompat, hookexec, hookcache, toolresponse, pushtarget
             - pkg: github.com/HappyOnigiri/hhx/internal/registry
               desc: hooks must not depend on the hook list
             - pkg: github.com/HappyOnigiri/hhx/internal/install
@@ -61,6 +61,7 @@ linters:
             - "**/internal/hookexec/**"
             - "**/internal/hookcache/**"
             - "**/internal/toolresponse/**"
+            - "**/internal/pushtarget/**"
             - "**/internal/i18n/**"
             - "**/internal/config/**"
           deny:
