@@ -167,6 +167,51 @@ func TestMainPushDoesNotInject(t *testing.T) {
 	}
 }
 
+func TestDefaultBranchPushDoesNotInject(t *testing.T) {
+	repos := newRepositories(t)
+	hooktest.Git(t, repos.github, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+	pulled := map[string]any{"stdout": "From github.com:owner/repo\n   abc..def  main -> origin/main\n" +
+		"To github.com:owner/repo.git\n   def..123  main -> main"}
+	for _, testCase := range []struct {
+		command, cwd string
+		response     any
+	}{
+		{"git push origin HEAD:develop", repos.github, nil},
+		{"git push -q origin develop 2>&1 | tail -1", repos.github, nil},
+		{"cd " + repos.github + " && git push origin develop", repos.plain, nil},
+		{"git -C " + repos.github + " push origin develop", repos.plain, nil},
+		{"git pull --rebase && git push", repos.github, pulled},
+		{"git push origin develop; git push origin --delete feature", repos.github, nil},
+		// fetch・rebase してから detached HEAD を push する。fetch の見出しが tail で落ちた出力も含む。
+		{
+			"cd '" + repos.github + "' && git fetch origin 2>&1 | tail -3; git rebase origin/main 2>&1 | tail -2 && git push origin HEAD:main 2>&1 | tail -5",
+			repos.github,
+			map[string]any{"stdout": "   abc..def  main       -> origin/main\nTo github.com:owner/repo.git\n   def..123  HEAD -> main"},
+		},
+	} {
+		for _, codex := range []bool{false, true} {
+			if context, ok := inject(t, testCase.command, call{cwd: testCase.cwd, response: testCase.response, codex: codex}); ok {
+				t.Errorf("%q (codex=%v) injected %q", testCase.command, codex, context)
+			}
+		}
+	}
+	for _, command := range []string{
+		"git push origin develop && git push origin feature",
+		"git push origin develop && gh pr create --fill",
+	} {
+		if _, ok := inject(t, command, call{cwd: repos.github}); !ok {
+			t.Errorf("%q must inject", command)
+		}
+	}
+	// 既定ブランチへの push と同じコマンドで起動した workflow は、その run の待ち方だけを案内する。
+	context, ok := inject(t, "git push origin develop && gh workflow run deploy.yml", call{cwd: repos.github})
+	if !ok {
+		t.Fatal("a workflow dispatch after a default branch push must inject")
+	}
+	mustContain(t, context, messages.T(hooktest.Language, idPostDispatch))
+	mustNotContain(t, context, waitCommand, messages.T(hooktest.Language, idPRReview))
+}
+
 func TestStashPushDoesNotInject(t *testing.T) {
 	repos := newRepositories(t)
 	for _, command := range []string{

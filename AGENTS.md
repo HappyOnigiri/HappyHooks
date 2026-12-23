@@ -33,6 +33,7 @@ hook は 1 本につき 1 エントリ（`hhx hook <name>`）で登録し、中�
 - `internal/hookexec`: hook から git・gh を時間の上限付きで起動する。gh は PATH から探すので、テストでは偽の gh で差し替えられる
 - `internal/hookcache`: 失っても害のない hook の状態（取得のキャッシュ・注入済みの記録・permission-request-guard が拒否したコマンドの記録）の置き場（`$XDG_CACHE_HOME/hhx/<hook>`）
 - `internal/toolresponse`: PostToolUse の実行結果（tool_response）の成功の判定。push-ci-context と pr-body-staleness が共有する
+- `internal/pushtarget`: push の送信先が既定ブランチだけかの判定。push-ci-context と pr-body-staleness が共有する。コマンドの字句解析は各 hook が持つ
 - `internal/hooktest`: hook のテストの補助（テストからだけ使う）。偽の gh と、
   HOME・作業ディレクトリ・git の設定を隔離する `Main` を持つ
 - `internal/install`: Claude の settings.json と Codex の hooks.json の読み書き

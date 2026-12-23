@@ -13,6 +13,7 @@
 //   - --dry-run / -n の push、ブランチの削除（--delete / -d / `:ref` の形）
 //   - `gh workflow run --help`
 //   - Everything up-to-date（新しい commit が無く CI が動かない）
+//   - 既定ブランチだけへの直接の push（対象の PR が無い。判定は internal/pushtarget）
 //   - push / PR 作成で、結果が GitHub を指しておらず、cwd の origin が github.com でないと確認できた場合。
 //     判定できないときは注入する（Codex は exec の workdir を hook に渡さず、cwd がセッション開始時のままになるため）。
 //
@@ -31,6 +32,7 @@ import (
 	"github.com/HappyOnigiri/hhx/internal/hookexec"
 	"github.com/HappyOnigiri/hhx/internal/hookrt"
 	"github.com/HappyOnigiri/hhx/internal/i18n"
+	"github.com/HappyOnigiri/hhx/internal/pushtarget"
 	py "github.com/HappyOnigiri/hhx/internal/pycompat"
 	"github.com/HappyOnigiri/hhx/internal/toolresponse"
 )
@@ -103,8 +105,12 @@ func run(c *hookrt.Context) error {
 	if input.event == "PostToolUse" && !toolresponse.Succeeded(input.response) {
 		return nil
 	}
-	if trigger == pushOrPR && isMainPush(input) {
-		return nil
+	if trigger == pushOrPR && isDefaultBranchPush(input) {
+		// 同じコマンドで workflow も起動していれば、その run の待ち方は案内する。
+		if workflowTokens(input.command) == nil {
+			return nil
+		}
+		trigger = workflowDispatch
 	}
 	// workflow dispatch は `-R owner/repo` で Git リポジトリの外からも実行できる。
 	// push / PR 作成は、結果が GitHub を指していればその時点で確定する。指していない場合だけ cwd を見る。
@@ -369,56 +375,35 @@ func triggerKind(command string) kind {
 	return none
 }
 
-var pushedRefRE = regexp.MustCompile(`(?m)\b\S+\s+->\s+(\S+)`)
-
-// isMainPush は push 先が main だけだと確認できた場合に限り案内を止める。
-// push の結果があれば送信先を優先し、結果から読めなければ refspec と現在のブランチを使う。
-func isMainPush(input *invocation) bool {
-	if input.event == "PostToolUse" {
-		matches := pushedRefRE.FindAllStringSubmatch(toolresponse.Text(input.response), -1)
-		if len(matches) > 0 {
-			for _, match := range matches {
-				if match[1] != "main" && match[1] != "refs/heads/main" {
-					return false
-				}
-			}
-			return true
-		}
-	}
+// isDefaultBranchPush は、PR を作らず既定ブランチだけへ push したと確認できたかを返す。
+func isDefaultBranchPush(input *invocation) bool {
+	var pushes []pushtarget.Push
+	dir := input.cwd
 	for _, tokens := range commandSegments(input.command) {
-		push := gitPushIndex(tokens)
-		if push < 0 {
+		if executable(tokens) == "gh" && hasAdjacent(tokens, "pr", "create") {
+			return false
+		}
+		if (tokens[0] == "cd" || tokens[0] == "pushd") && len(tokens) > 1 {
+			dir = pushtarget.Move(dir, tokens[len(tokens)-1])
 			continue
 		}
-		var positional []string
-		for _, token := range tokens[push+1:] {
-			if !strings.HasPrefix(token, "-") {
-				positional = append(positional, token)
+		push := gitPushIndex(tokens)
+		if push < 0 || contains(lowered(tokens), cancellingFlags...) || hasColonPrefix(tokens) {
+			continue
+		}
+		pushDir := dir
+		for index, token := range tokens[:push-1] {
+			if token == "-C" {
+				pushDir = pushtarget.Move(pushDir, tokens[index+1])
 			}
 		}
-		if len(positional) >= 2 {
-			for _, refspec := range positional[1:] {
-				destination := refspec
-				if _, after, ok := strings.Cut(refspec, ":"); ok {
-					destination = after
-				}
-				if destination != "main" && destination != "refs/heads/main" && destination != "HEAD" {
-					return false
-				}
-				if destination == "HEAD" && !currentMainBranch(input.cwd) {
-					return false
-				}
-			}
-			return true
-		}
-		return currentMainBranch(input.cwd)
+		pushes = append(pushes, pushtarget.Push{Dir: pushDir, Args: tokens[push+1:]})
 	}
-	return false
-}
-
-func currentMainBranch(cwd string) bool {
-	branch, ok := hookexec.Output(cwd, gitTimeout, "git", "symbolic-ref", "-q", "--short", "HEAD")
-	return ok && py.Strip(branch) == "main"
+	var response any
+	if input.event == "PostToolUse" {
+		response = input.response
+	}
+	return pushtarget.OnlyDefaultBranch(input.cwd, pushes, response)
 }
 
 func hasColonPrefix(tokens []string) bool {

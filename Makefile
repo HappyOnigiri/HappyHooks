@@ -14,7 +14,7 @@ GO_COVERAGE_PACKAGES := ./cmd/hhx ./internal/config ./internal/hookrt ./internal
 	./internal/hooks/discardguard ./internal/hooks/exitplansubagentguard ./internal/waitci \
 	./internal/hooks/pushcicontext ./internal/hooks/prbodystaleness ./internal/hooks/prbodycapturewarning \
 	./internal/hooks/prbodyeditguard ./internal/hooks/prbodyroundtrip ./internal/hooks/prcontext \
-	./internal/hooks/agentslocalcontext ./internal/hooks/generatededitguard ./internal/hooks/permissionrequestguard ./internal/hooks/askcontextguard ./internal/hookexec ./internal/hookcache ./internal/toolresponse ./internal/i18n
+	./internal/hooks/agentslocalcontext ./internal/hooks/generatededitguard ./internal/hooks/permissionrequestguard ./internal/hooks/askcontextguard ./internal/hookexec ./internal/hookcache ./internal/toolresponse ./internal/pushtarget ./internal/i18n
 GOLANGCI_LINT_VERSION := $(shell awk '$$1 == "golangci-lint" { print $$2 }' .tool-versions)
 GOLANGCI_LINT := bin/golangci-lint
 ACTIONLINT_VERSION := $(shell awk '$$1 == "actionlint" { print $$2 }' .tool-versions)
